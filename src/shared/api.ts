@@ -9,7 +9,8 @@ import type { PlaybackMetric } from './playback-metrics'
 export type { DanmuCandidateSummary, DanmuFetchResult, DanmuPlatform, DanmuTuple }
 export type DesktopPlatform = 'win32' | 'darwin' | 'linux'
 export type MobilePlatform = 'ios' | 'ipados' | 'android'
-export type AppPlatform = DesktopPlatform | MobilePlatform
+export type WebPlatform = 'web'
+export type AppPlatform = DesktopPlatform | MobilePlatform | WebPlatform
 export interface DanmuRequestInput {
   id: string
   episode: number

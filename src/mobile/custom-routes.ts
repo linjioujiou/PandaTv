@@ -1,6 +1,6 @@
 import { extra } from '../copy.extra'
-import type { MobilePlatform } from '../shared/api'
 import { CustomRoutes, RouteHttpError, routeUrl, type RouteRead } from '../shared/custom-routes'
+import type { BrowserHostPlatform } from './native-bridge'
 import { getNativeConfigSync, proxyFetch, storageRead, storageWrite } from './native-bridge'
 import { mobileSpiders } from './tvbox-runtime'
 
@@ -22,7 +22,7 @@ export const readRoute: RouteRead = async (url, options) => {
   return response
 }
 
-export function mobileCustomRoutes(platform: MobilePlatform = getNativeConfigSync().platform) {
+export function mobileCustomRoutes(platform: BrowserHostPlatform = getNativeConfigSync().platform) {
   const key = 'custom-routes'
   const spiders = mobileSpiders()
   const jarUnsupportedMessage = platform === 'ios' || platform === 'ipados' ? extra.customRouteJarUnsupportedApple : undefined

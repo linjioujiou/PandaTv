@@ -4,7 +4,7 @@ import license from '../../LICENSE?raw'
 import sourceNotice from '../../resources/third-party-sources.txt?raw'
 import { t } from '../contract/copy'
 import { extra } from '../copy.extra'
-import { isMobilePlatform } from './device'
+import { isMobilePlatform, isWebPlatform } from './device'
 import { useBackHandler } from './router'
 import { errorText, useRemote } from './state'
 
@@ -45,7 +45,7 @@ async function loadNotices() {
     )
   }
   return notices.concat(await Promise.all(inventory.default
-    .filter(dep => dep.name !== 'electron' || !isMobilePlatform(platform))
+    .filter(dep => dep.name !== 'electron' || (!isMobilePlatform(platform) && !isWebPlatform(platform)))
     .map(async dep => ({
       label: dep.name + ' · ' + dep.license,
       text: (await Promise.all(dep.files.map(file => licenseFiles['../../resources/' + file]()))).join('\n\n'),

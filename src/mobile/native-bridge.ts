@@ -1,13 +1,15 @@
-import type { MobilePlatform } from '../shared/api'
+import type { MobilePlatform, WebPlatform } from '../shared/api'
 import { extra } from '../copy.extra'
 import { MAX_ROUTE_BYTES } from '../shared/custom-route-constants'
 import { toBase64Url } from '../shared/hash'
 import { apiHeaders } from '../shared/custom-route-address'
 import { nativeMediaUrl } from '../shared/tvbox-service'
 
+export type BrowserHostPlatform = MobilePlatform | WebPlatform
+
 export interface NativeHostConfig {
   token: string
-  platform: MobilePlatform
+  platform: BrowserHostPlatform
   version: string
   arch: string
   origin: string
@@ -20,13 +22,19 @@ declare global {
   }
 }
 
-function detectFallbackPlatform(): MobilePlatform {
+function detectFallbackPlatform(): BrowserHostPlatform {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : ''
   if (/Android/i.test(ua)) return 'android'
   if (/iPad/i.test(ua) || (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
     return 'ipados'
   }
-  return 'ios'
+  if (/iPhone|iPod/i.test(ua)) return 'ios'
+  return 'web'
+}
+
+function parseParamPlatform(value: string | null): BrowserHostPlatform | undefined {
+  if (value === 'ios' || value === 'ipados' || value === 'android' || value === 'web') return value
+  return undefined
 }
 
 let cachedConfig: NativeHostConfig | null = null
@@ -65,16 +73,12 @@ export async function loadNativeConfig(): Promise<NativeHostConfig> {
     /* Standalone preview mode without native bridge. */
   }
   const params = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '')
-  const paramPlatform = params.get('platform')
-  const platform: MobilePlatform =
-    paramPlatform === 'ios' || paramPlatform === 'ipados' || paramPlatform === 'android'
-      ? paramPlatform
-      : detectFallbackPlatform()
+  const platform: BrowserHostPlatform = parseParamPlatform(params.get('platform')) ?? detectFallbackPlatform()
   cachedConfig = {
     token: params.get('token') || '',
     platform,
     version: params.get('version') || '1.2.3',
-    arch: 'arm64',
+    arch: platform === 'web' ? 'wasm' : 'arm64',
     origin: typeof window !== 'undefined' ? window.location.origin : '',
     fixturePort: params.get('fixturePort') ? Number(params.get('fixturePort')) : undefined,
   }
@@ -85,17 +89,15 @@ export function getNativeConfigSync(): NativeHostConfig {
   if (cachedConfig) return cachedConfig
   const injected = typeof window !== 'undefined' ? window.__PANDA_NATIVE__ : undefined
   const params = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '')
-  const paramPlatform = params.get('platform')
-  const platform: MobilePlatform =
+  const platform: BrowserHostPlatform =
     injected?.platform ??
-    (paramPlatform === 'ios' || paramPlatform === 'ipados' || paramPlatform === 'android'
-      ? paramPlatform
-      : detectFallbackPlatform())
+    parseParamPlatform(params.get('platform')) ??
+    detectFallbackPlatform()
   return {
     token: injected?.token || params.get('token') || '',
     platform,
     version: injected?.version || params.get('version') || '1.2.3',
-    arch: injected?.arch || 'arm64',
+    arch: injected?.arch || (platform === 'web' ? 'wasm' : 'arm64'),
     origin: injected?.origin || (typeof window !== 'undefined' ? window.location.origin : ''),
     fixturePort: injected?.fixturePort ?? (params.get('fixturePort') ? Number(params.get('fixturePort')) : undefined),
   }
@@ -220,11 +222,25 @@ export function createMediaProxy(
   }
 }
 
+const blobPlaylistUrls: string[] = []
+
+function canUseBlobPlaylists(): boolean {
+  if (typeof window === 'undefined' || typeof URL.createObjectURL !== 'function') return false
+  const win = window as unknown as { MediaSource?: unknown; ManagedMediaSource?: unknown }
+  return typeof win.MediaSource === 'function' || typeof win.ManagedMediaSource === 'function'
+}
+
 export async function registerPlaylist(m3u8Text: string, signal?: AbortSignal): Promise<string> {
   const cfg = getNativeConfigSync()
-  if (!cfg.token) {
+  if (!cfg.token || (cfg.platform === 'web' && canUseBlobPlaylists())) {
     const blob = new Blob([m3u8Text], { type: 'application/vnd.apple.mpegurl' })
-    return URL.createObjectURL(blob)
+    const url = URL.createObjectURL(blob)
+    blobPlaylistUrls.push(url)
+    while (blobPlaylistUrls.length > 48) {
+      const oldest = blobPlaylistUrls.shift()
+      if (oldest) URL.revokeObjectURL(oldest)
+    }
+    return url
   }
   const res = await fetch(`${cfg.origin}/__panda/playlist`, {
     method: 'POST',
@@ -240,9 +256,77 @@ export async function registerPlaylist(m3u8Text: string, signal?: AbortSignal): 
   return `${cfg.origin}/__panda/playlist/${cfg.token}/${encodeURIComponent(data.id)}.m3u8`
 }
 
+const WEB_DB_NAME = 'panda-web-storage'
+const WEB_DB_STORE = 'kv'
+let webDbPromise: Promise<IDBDatabase | null> | undefined
+
+function openWebStorageDb(): Promise<IDBDatabase | null> {
+  if (webDbPromise) return webDbPromise
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null)
+  webDbPromise = new Promise(resolve => {
+    try {
+      const req = indexedDB.open(WEB_DB_NAME, 1)
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(WEB_DB_STORE)) {
+          req.result.createObjectStore(WEB_DB_STORE)
+        }
+      }
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => resolve(null)
+      req.onblocked = () => resolve(null)
+    } catch {
+      resolve(null)
+    }
+  })
+  return webDbPromise
+}
+
+async function webStorageRead(key: string): Promise<string | null> {
+  const db = await openWebStorageDb()
+  if (db) {
+    try {
+      const value = await new Promise<string | null>((resolve, reject) => {
+        const tx = db.transaction(WEB_DB_STORE, 'readonly')
+        const req = tx.objectStore(WEB_DB_STORE).get(key)
+        req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : null)
+        req.onerror = () => reject(req.error)
+      })
+      if (value !== null) return value
+    } catch {
+      /* Fallback to localStorage below. */
+    }
+  }
+  try {
+    return typeof window !== 'undefined' ? window.localStorage.getItem(`panda:${key}`) : null
+  } catch {
+    return null
+  }
+}
+
+async function webStorageWrite(key: string, value: string): Promise<void> {
+  const db = await openWebStorageDb()
+  if (db) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(WEB_DB_STORE, 'readwrite')
+        tx.objectStore(WEB_DB_STORE).put(value, key)
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error)
+        tx.onabort = () => reject(tx.error)
+      })
+      return
+    } catch {
+      /* Fallback to localStorage below. */
+    }
+  }
+  if (typeof window !== 'undefined') {
+    window.localStorage.setItem(`panda:${key}`, value)
+  }
+}
+
 export async function storageRead(key: string): Promise<string | null> {
   const cfg = getNativeConfigSync()
-  if (!cfg.token) return window.localStorage.getItem(`panda:${key}`)
+  if (!cfg.token || cfg.platform === 'web') return webStorageRead(key)
   const res = await fetch(`${cfg.origin}/__panda/storage/${encodeURIComponent(key)}`, {
     headers: { 'X-Panda-Token': cfg.token },
     cache: 'no-store',
@@ -254,10 +338,7 @@ export async function storageRead(key: string): Promise<string | null> {
 
 export async function storageWrite(key: string, value: string): Promise<void> {
   const cfg = getNativeConfigSync()
-  if (!cfg.token) {
-    window.localStorage.setItem(`panda:${key}`, value)
-    return
-  }
+  if (!cfg.token || cfg.platform === 'web') return webStorageWrite(key, value)
   const res = await fetch(`${cfg.origin}/__panda/storage/${encodeURIComponent(key)}`, {
     method: 'PUT',
     headers: {
@@ -271,7 +352,7 @@ export async function storageWrite(key: string, value: string): Promise<void> {
 
 export async function nativeAction(name: 'fullscreen' | 'fullscreen-orientation' | 'open-url', payload: Record<string, unknown>): Promise<void> {
   const cfg = getNativeConfigSync()
-  if (!cfg.token) {
+  if (!cfg.token || cfg.platform === 'web') {
     if (name === 'open-url' && typeof payload.url === 'string') window.open(payload.url, '_blank', 'noopener,noreferrer')
     return
   }

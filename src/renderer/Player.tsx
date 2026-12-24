@@ -31,7 +31,7 @@ import { playbackPreferences as sessionPreferences } from './playback-preference
 import { StartupWatchdog } from './startup-watchdog'
 import { beginPlaybackMetric, recordPlaybackMetric } from '../shared/playback-metrics'
 import { manualSwitchOffset, scorePlaybackOffsets, videoFrameSample, waitForSeek } from './playback-alignment'
-import { isAppleMobile, isMobilePlatform } from './device'
+import { isAppleMobile, isAppleTouchBrowser, isCompactLayout, isWebPlatform } from './device'
 import { checkAbort } from './abort'
 
 /** A source that has shown nothing this long after it was chosen is replaced. */
@@ -57,7 +57,7 @@ function PlaybackError({ error, retry, lines, onChangeLine, portalContainer }: {
   error: unknown; retry(): void; lines?: PlaySources; onChangeLine?(key: string): void; portalContainer?: HTMLElement | null
 }) {
   const message = lines?.manual ? extra.manualLineFailed : errorText(error)
-  const mobile = isMobilePlatform(window.panda.app.platform)
+  const mobile = isCompactLayout(window.panda.app.platform)
   const alternatives = lines?.list.filter(entry => entry.key !== lines.current) ?? []
   const alternativeItems = alternatives.map(entry => ({ value: entry.key, label: entry.name }))
   if (lines?.manual) alternativeItems.unshift({ value: AUTO_LINE, label: extra.automaticLine })
@@ -455,12 +455,12 @@ function PlayerMedia({
   const danmuBlockWords = danmuLocal.blockWords
   const mini = Boolean(embedded && !fullscreenView)
   const platform = window.panda?.app.platform ?? 'win32'
-  const mobile = isMobilePlatform(platform)
+  const mobile = isCompactLayout(platform)
   const mobileWatch = embedded && mobile
   const mobileFullscreen = Boolean(mobileWatch && fullscreenView)
   const showExitFullscreen = fullscreen || mobileFullscreen
   const activeFullscreenGestures = mobileFullscreen && fullscreen
-  const appleMobile = isAppleMobile(platform)
+  const appleMobile = isAppleMobile(platform) || (isWebPlatform(platform) && isAppleTouchBrowser())
   const danmuOptions = useMemo(() => ({
     opacity: danmuOpacity,
     fontSize: danmuFontSize,
@@ -899,7 +899,9 @@ function PlayerMedia({
     pendingSwitch.current = controller
     const { signal } = controller
     const initialize = async () => {
-      const nativeHls = appleMobile && Boolean(v.canPlayType('application/vnd.apple.mpegurl'))
+      const canPlayNativeHls = appleMobile && Boolean(v.canPlayType('application/vnd.apple.mpegurl'))
+      const HlsLib = source.format === 'hls' ? (await import('hls.js')).default : undefined
+      const nativeHls = canPlayNativeHls && (!isWebPlatform(platform) || !HlsLib?.isSupported())
       const origin = activeSource.current
       const fromKey = origin?.sourceKey
       const originAttached = origin === installed.current?.source
@@ -985,7 +987,7 @@ function PlayerMedia({
           }
         }
       }
-      const Hls = source.format === 'hls' && !nativeHls ? (await import('hls.js')).default : undefined
+      const Hls = HlsLib && !nativeHls ? HlsLib : undefined
       checkAbort(signal)
       if (source.selectionId !== undefined && !await window.panda.data.acceptSwitch(item.id, requested, source.selectionId, episodeKey)) throw new Error(extra.lineSwitchFailed)
       checkAbort(signal)

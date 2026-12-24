@@ -10,6 +10,7 @@
 | 更新内置线路 | [DRPY 清单](../resources/drpy/official-routes.json) · [第三方片源清单](../resources/play-sources.json) |
 | 排查起播慢、卡顿或换线失败 | [播放观测与校准](playback-calibration.md) |
 | 获取构建产物、配置签名或发布版本 | [CI 与发布](ci-release.md) |
+| 部署到 Cloudflare Pages（网页端与边缘代理） | [Cloudflare Pages 部署指南](cloudflare-pages.md) |
 
 ## 验收记录
 

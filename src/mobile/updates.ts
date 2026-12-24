@@ -92,6 +92,19 @@ function releasePageUrl(release: GitHubRelease, tag: string): string {
   return `${prefix}${encodeURIComponent(tag)}`
 }
 
+function selectLatestWebRelease(releases: readonly GitHubRelease[], current?: { version: string; releaseUrl: string }) {
+  let best = current
+  for (const release of releases) {
+    if (release.draft !== false || release.prerelease !== false) continue
+    if (!isReleaseTag(release.tag_name)) continue
+    const version = release.tag_name.replace(/^v/i, '')
+    if (!/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version)) continue
+    if (best && compareVersions(version, best.version) <= 0) continue
+    best = { version, releaseUrl: releasePageUrl(release, release.tag_name) }
+  }
+  return best
+}
+
 function selectHighestAsset(releases: readonly GitHubRelease[], platform: MobilePlatform, current?: MobileUpdateAsset): MobileUpdateAsset | undefined {
   let best = current
   for (const release of releases) {
@@ -160,6 +173,29 @@ export function createMobileUpdater(deps: MobileUpdaterDeps = {}): MobileUpdater
 
   const checkUpdate = async (): Promise<UpdateResult> => {
     const cfg = getConfig()
+    if (cfg.platform === 'web') {
+      let latestWeb: { version: string; releaseUrl: string } | undefined
+      try {
+        for (let page = 1; page <= MAX_PAGES; page++) {
+          const releases = await fetchReleasesPage(page, cfg.version)
+          latestWeb = selectLatestWebRelease(releases, latestWeb)
+          if (releases.length < PAGE_SIZE) break
+        }
+      } catch {
+        throw new Error(extra.updateFailed)
+      }
+      pendingAsset = undefined
+      if (!latestWeb) {
+        latestReleaseUrl = undefined
+        return { status: 'unpublished' }
+      }
+      latestReleaseUrl = latestWeb.releaseUrl
+      if (compareVersions(latestWeb.version, cfg.version) > 0) {
+        return { status: 'available', version: latestWeb.version, canOpenReleases: true, canDownload: false }
+      }
+      return { status: 'current', version: cfg.version, canOpenReleases: true }
+    }
+
     let latest: MobileUpdateAsset | undefined
     try {
       for (let page = 1; page <= MAX_PAGES; page++) {
@@ -273,10 +309,11 @@ export function createMobileUpdater(deps: MobileUpdaterDeps = {}): MobileUpdater
 
   const installUpdate = async (emitNotice?: (notice: AppNotice) => void): Promise<void> => {
     const cfg = getConfig()
-    if (cfg.platform !== 'android') {
+    if (cfg.platform !== 'android' && cfg.platform !== 'web') {
       if (pendingAsset?.url) await openUrl(pendingAsset.url)
       return
     }
+    if (cfg.platform === 'web') return
     if (!cfg.token) throw new Error(extra.updateInstallFailed)
 
     const res = await localFetch(`${cfg.origin}/__panda/update/install`, {

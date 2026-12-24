@@ -48,7 +48,9 @@ src-tauri/gen
 # Production outputs
 out/
 dist-mobile/
+dist-pages/
 dist-tvbox/
+.wrangler/
 release/
 test-results/
 coverage/

@@ -72,6 +72,46 @@ export async function installMobileBridge(): Promise<PandaBridge> {
     window.addEventListener('pagehide', flushBeforeClose)
   }
 
+  if (cfg.platform === 'web' && typeof document !== 'undefined') {
+    const syncWebFullscreen = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null }
+      const active = Boolean(doc.fullscreenElement ?? doc.webkitFullscreenElement)
+      if (!active && windowState.fullscreen) {
+        windowState = { ...windowState, fullscreen: false }
+        appliedFullscreen = false
+        emitWindowState()
+      }
+    }
+    document.addEventListener('fullscreenchange', syncWebFullscreen)
+    document.addEventListener('webkitfullscreenchange', syncWebFullscreen)
+  }
+
+  const toggleWebFullscreen = async (enabled: boolean) => {
+    if (typeof document === 'undefined') return
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null
+      webkitExitFullscreen?: () => Promise<void> | void
+    }
+    const rootEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void
+    }
+    if (enabled) {
+      if (doc.fullscreenElement ?? doc.webkitFullscreenElement) return
+      try {
+        if (typeof rootEl.requestFullscreen === 'function') await rootEl.requestFullscreen()
+        else if (typeof rootEl.webkitRequestFullscreen === 'function') await rootEl.webkitRequestFullscreen()
+      } catch {
+        /* Fallback to in-viewport fullscreen layout when browser restricts Fullscreen API. */
+      }
+      return
+    }
+    if (doc.fullscreenElement && typeof doc.exitFullscreen === 'function') {
+      await doc.exitFullscreen().catch(() => {})
+    } else if (doc.webkitFullscreenElement && typeof doc.webkitExitFullscreen === 'function') {
+      await Promise.resolve(doc.webkitExitFullscreen()).catch(() => {})
+    }
+  }
+
   const bridge: PandaBridge = {
     cast: mobileCast(cfg),
     routes: cfg.platform === 'android' ? {
@@ -197,7 +237,8 @@ export async function installMobileBridge(): Promise<PandaBridge> {
         const generation = ++fullscreenGeneration
         windowState = { ...windowState, fullscreen: value }
         fullscreenRequest = fullscreenRequest.catch(() => {}).then(async () => {
-          await nativeAction('fullscreen', { enabled: value })
+          if (cfg.platform === 'web') await toggleWebFullscreen(value)
+          else await nativeAction('fullscreen', { enabled: value })
           appliedFullscreen = value
         }).catch(error => {
           if (generation === fullscreenGeneration) {

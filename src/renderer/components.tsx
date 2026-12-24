@@ -11,7 +11,7 @@ import type { Credit } from '../shared/api'
 import { errorText, useNotify, useUser } from './state'
 import { episodePath, useBackHandler } from './router'
 import { extra } from '../copy.extra'
-import { isMobilePlatform } from './device'
+import { isCompactLayout } from './device'
 
 export const dataAttr = (on: unknown) => on ? '' : undefined
 
@@ -35,14 +35,14 @@ export function MetaRow({ item, region = false, max = 2, completion = false, cla
   const score = scoreText(item)
   const parts = metaParts(item, { region, genres: max, completion })
   if (!score && !parts.length) return null
-  const fields = isMobilePlatform(window.panda?.app.platform) ? parts.flatMap(part => part.split(' / ')) : parts
+  const fields = isCompactLayout(window.panda?.app.platform) ? parts.flatMap(part => part.split(' / ')) : parts
   return <div className={`meta ${className}`}>{score && <span className="meta__score">{score}</span>}{fields.map((part, index) => <span key={`${index}:${part}`}>{part}</span>)}</div>
 }
 
 export function IconButton({ name, label, shortcut, onClick, className = '', size, disabled = false, side = 'bottom' }: {
   name: IconName; label: string; shortcut?: string; onClick?: () => void; className?: string; size?: 'sm' | 'lg'; disabled?: boolean; side?: 'top' | 'bottom'
 }) {
-  if (isMobilePlatform(window.panda?.app.platform)) {
+  if (isCompactLayout(window.panda?.app.platform)) {
     return <button type="button" className={`icon-btn ${className}`} aria-label={label} disabled={disabled} onClick={onClick}><Icon name={name} size={size} /></button>
   }
   return <Tooltip.Root>
@@ -55,7 +55,7 @@ export function IconButton({ name, label, shortcut, onClick, className = '', siz
 
 /** Design tooltip for a trigger that is not an icon button (links, overlay buttons). */
 export function Tip({ label, shortcut, side = 'bottom', children }: { label: string; shortcut?: string; side?: 'top' | 'bottom'; children: ReactElement }) {
-  if (isMobilePlatform(window.panda?.app.platform)) return children
+  if (isCompactLayout(window.panda?.app.platform)) return children
   return <Tooltip.Root>
     <Tooltip.Trigger render={children} />
     <Tooltip.Portal><Tooltip.Positioner className="layer-tooltip" side={side} sideOffset={POPUP_OFFSET_PX}>
@@ -75,7 +75,7 @@ export function EmptyState({ icon = 'film', text, children, alert = false }: { i
 export function ErrorState({ error, retry, context }: { error: unknown; retry?: () => void; context?: string }) {
   const message = errorText(error)
   const offline = !navigator.onLine || message === t.state.offline || message === extra.networkError
-  const text = context && !isMobilePlatform(window.panda?.app.platform) ? `${context} · ${message}` : context ?? message
+  const text = context && !isCompactLayout(window.panda?.app.platform) ? `${context} · ${message}` : context ?? message
   return <EmptyState icon={offline ? 'wifi-off' : 'cloud-off'} text={text} alert>{retry && <button className="btn" onClick={retry}>{t.action.retry}</button>}</EmptyState>
 }
 
@@ -96,7 +96,7 @@ export function PosterBox({ item, className, fallback = true }: { item: MediaIte
 export const MediaCard = memo(function MediaCard({ item, wide = false }: { item: MediaItem; wide?: boolean }) {
   const status = statusText(item)
   const score = scoreText(item)
-  const sub = !item.tagline && isMobilePlatform(window.panda?.app.platform) ? item.genres.join(' ') : cardSub(item)
+  const sub = !item.tagline && isCompactLayout(window.panda?.app.platform) ? item.genres.join(' ') : cardSub(item)
   return <div className={`card${wide ? ' card--wide' : ''}`} data-id={item.id}>
     <a className="card__link" href={`#/detail/${item.id}`}>
       <div className="card__media" data-status={dataAttr(status)}>
@@ -128,7 +128,7 @@ export function HistoryRemoveButton({ history, label, compact = false }: { histo
 
 export function ContinueCard({ item, history }: { item: MediaItem; history: HistoryEntry }) {
   const progress = progressText(item, history)
-  const mobile = isMobilePlatform(window.panda?.app.platform)
+  const mobile = isCompactLayout(window.panda?.app.platform)
   return <div className="card card--wide" data-id={item.id}>
     <a className="card__link" href={mobile ? `#/detail/${item.id}` : `#/play/${item.id}`}>
       <div className="card__media"><MediaImage src={wideImage(item)} className="card__img" fallback={<span className="card__fallback">{item.title}</span>} />
@@ -160,7 +160,7 @@ export function Shelf({ title, more, wide = false, children }: { title: string; 
   useEffect(() => {
     const el = track.current
     // The edge flags control desktop arrows. Phones and tablets scroll natively.
-    if (!el || isMobilePlatform(window.panda?.app.platform)) return
+    if (!el || isCompactLayout(window.panda?.app.platform)) return
     const sync = () => {
       const start = el.scrollLeft < SHELF_EDGE_PX
       const end = el.scrollLeft + el.clientWidth > el.scrollWidth - SHELF_EDGE_PX
@@ -321,7 +321,7 @@ export function EpisodeCells({ item, current, from = 1, to = item.episodes ?? 1,
 export function Cast({ people }: { people?: Credit[] }) {
   if (!people?.length) return null
   // WebKit can defer even the visible portraits inside two nested scrollers.
-  const mobile = isMobilePlatform(window.panda?.app.platform)
+  const mobile = isCompactLayout(window.panda?.app.platform)
   return <section className="section"><header className="section__head"><h2 className="section__title">{t.detail.cast}</h2></header><div className="section__body"><ul className="cast">{people.map((person, index) => {
     const key = `${index}:${person.name}`
     const body = <><span className="cast__avatar"><MediaImage src={person.photo} eager={mobile} fallback={avatarText(person.name)} /></span><span className="cast__name" title={person.name}>{person.name}</span>{person.role && <span className="cast__role" title={person.role}>{person.role}</span>}</>

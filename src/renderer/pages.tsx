@@ -16,7 +16,7 @@ import { back, dismissBackLayer, go, useBackHandler, useRoute } from './router'
 import { playbackPreferences } from './playback-preferences'
 import { pageMemory, pageMemoryKey } from './page-memory'
 import { usePagedLibrary } from './library'
-import { isMobilePlatform, useDeviceLayout, type FormFactor } from './device'
+import { isCompactLayout, useDeviceLayout, type FormFactor } from './device'
 import { RouteSettings } from './RouteSettings'
 import { AboutNotices } from './AboutNotices'
 
@@ -749,7 +749,7 @@ export function LibraryPage({ historyTab }: { historyTab: boolean }) {
 }
 
 function LibraryResults({ ids, historyTab, history, cacheKey }: { ids: string[]; historyTab: boolean; history: HistoryEntry[]; cacheKey: string }) {
-  const mobile = isMobilePlatform(window.panda?.app.platform)
+  const mobile = isCompactLayout(window.panda?.app.platform)
   const { dispatch } = useUser()
   const notify = useNotify()
   const removeFavorite = async (id: string) => {
@@ -922,7 +922,7 @@ export const SettingsPage = memo(function SettingsPage({ tablet }: { tablet: boo
     : downloading
       ? (downloadPercent !== undefined && downloadPercent > 0 ? fmt(extra.updateDownloadingProgress, { percent: downloadPercent }) : extra.updateDownloading)
       : update?.downloaded ? (isAndroid ? extra.updateInstallApk : (isWindows ? extra.updateInstallNow : extra.updateOpenPackage)) : extra.updateDownload
-  const mobile = isAndroid || isAppleMobile
+  const mobile = isCompactLayout(platform)
   return <main className="page settings">
     {!tablet && <header className="page__head"><h1 className="page__title">{t.settings.title}</h1></header>}
     <div className="settings__body">

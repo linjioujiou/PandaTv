@@ -11,7 +11,7 @@ import { errorText, UiProvider, useNotify, useRemote, UserProvider, useUser, use
 import { back, go, handleBack, onRouteLeave, searchPath, searchTerm, submitSearch, useBackHandler, useRoute } from './router'
 import { pageMemory, pageMemoryKey } from './page-memory'
 import { ChannelPage, DetailPage, HomePage, LibraryPage, mediaTypes, PersonPage, MobileWatchPage, RecoveryPage, SearchPage, SettingsPage } from './pages'
-import { isMobilePlatform, useDeviceLayout, type FormFactor } from './device'
+import { isCompactLayout, useDeviceLayout, type FormFactor } from './device'
 const Player = lazy(() => import('./Player'))
 
 function WindowControls({ state }: { state: WindowState }) {
@@ -68,7 +68,7 @@ function SearchHome() {
 }
 
 function SearchBox({ currentQuery, routeKey, searchHome, onOpenChange, phoneRootTab }: { currentQuery: string; routeKey: string; searchHome: boolean; onOpenChange?(open: boolean): void; phoneRootTab?: boolean }) {
-  const mobile = isMobilePlatform(window.panda?.app.platform)
+  const mobile = isCompactLayout(window.panda?.app.platform)
   const [value, setValue] = useState(currentQuery)
   const [open, setOpen] = useState(false)
   const [debounced, setDebounced] = useState('')
@@ -159,7 +159,7 @@ function SearchBox({ currentQuery, routeKey, searchHome, onOpenChange, phoneRoot
             else cancel()
           }
         }} />
-      {!mobile && <kbd className="kbd field__hint">{window.panda?.app.platform === 'darwin' ? '⌘ K' : 'Ctrl K'}</kbd>}<button className="field__clear" type="button" aria-label={t.action.clearInput} tabIndex={-1} onClick={() => { setActive(-1); setValue(''); input.current?.focus(); setOpen(true) }}><Icon name="close" size="sm" /></button>
+      {!mobile && <kbd className="kbd field__hint">{window.panda?.app.platform === 'darwin' || (window.panda?.app.platform === 'web' && typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform)) ? '⌘ K' : 'Ctrl K'}</kbd>}<button className="field__clear" type="button" aria-label={t.action.clearInput} tabIndex={-1} onClick={() => { setActive(-1); setValue(''); input.current?.focus(); setOpen(true) }}><Icon name="close" size="sm" /></button>
     </label>
     <div id="search-suggestions" className="search__panel" ref={panel} role={query && optionCount ? 'listbox' : undefined} aria-label={query ? t.search.label : undefined} inert={!showPanel || !hasPanel} data-open={dataAttr(showPanel && hasPanel)} onMouseDown={event => event.preventDefault()} onPointerMove={event => { if (event.movementX || event.movementY) setActive(-1) }}>
       {query ? waiting ? <Spinner /> : results.error ? <ErrorState error={results.error} retry={results.reload} /> : titles.length > 0 ? titles.map((title, index) => <a className="suggest__item" role="option" aria-selected={active === index} id={`search-item-${index}`} key={title} href={`#${searchPath(title)}`} data-highlighted={dataAttr(active === index)} onClick={event => chooseSearchLink(event, title, submit)}><Icon name="search" size="sm" /><span className="suggest__text">{title}</span></a>) : suggestions.length > 0 ? suggestions.map((item, index) => <a className="suggest__item" role="option" aria-selected={active === index} id={`search-item-${index}`} key={item.id} href={`#/detail/${item.id}`} data-highlighted={dataAttr(active === index)} onClick={() => {
@@ -280,7 +280,7 @@ function PageScroll({ children, pageKey, onScroll }: { children: ReactNode; page
     const handle = thumb.current
     if (!el || !track || !handle) return
     const memory = pageMemory.get(pageKey)
-    const mobile = isMobilePlatform(window.panda?.app.platform)
+    const mobile = isCompactLayout(window.panda?.app.platform)
     const desired = memory?.top ?? 0
     const href = memory?.href
     let restored = desired === 0
@@ -366,8 +366,8 @@ function AppContent() {
     return () => { unsubscribe(); notices(); removeEventListener('offline', offline) }
   }, [])
   const platform = window.panda?.app.platform ?? 'win32'
-  const mobile = isMobilePlatform(platform)
   const formFactor = useDeviceLayout(platform)
+  const mobile = formFactor !== 'desktop'
   const isPhone = formFactor === 'phone'
   const playing = route.path.match(/^\/play\/([^/]+)(?:\/(\d+))?$/)
   const detailing = route.path.match(/^\/detail\/([^/]+)$/)
@@ -482,7 +482,7 @@ function AppContent() {
     {!playing && !mobileWatch && !hidePhoneTopbar && <Topbar path={route.path} query={searchQuery} routeKey={route.key} scrolled={scrolled} hidden={showTabs && !phoneSearchActive && topbarHidden} formFactor={formFactor} onSearchOpenChange={setPhoneSearchOpen} />}
     {fullStage ? page : <PageScroll pageKey={scrollKey} onScroll={handlePageScroll}>{page}</PageScroll>}
     {showBottomNav && <BottomNav path={route.path} />}
-    {!mobile && platform !== 'darwin' && <WindowControls state={windowState} />}
+    {!mobile && platform !== 'darwin' && platform !== 'web' && <WindowControls state={windowState} />}
   </div>
 }
 

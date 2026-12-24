@@ -2,7 +2,7 @@ import type { CastDevice, CastSession, MobileCast } from '../shared/api'
 import type { NativeHostConfig } from './native-bridge'
 
 export function mobileCast(cfg: NativeHostConfig): MobileCast | undefined {
-  if (!cfg.token) return undefined
+  if (!cfg.token || cfg.platform === 'web') return undefined
 
   const request = async <T>(action: string, payload: object, keepalive = false): Promise<T> => {
     const response = await fetch(`${cfg.origin}/__panda/cast/${action}`, {

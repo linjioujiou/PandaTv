@@ -225,7 +225,7 @@ cd tv
 
 </details>
 
-[文档索引](docs/README.md) · [播放校准](docs/playback-calibration.md) · [构建、签名与发布](docs/ci-release.md)
+[文档索引](docs/README.md) · [Cloudflare Pages 部署](docs/cloudflare-pages.md) · [播放校准](docs/playback-calibration.md) · [构建、签名与发布](docs/ci-release.md)
 
 ## 免责声明
 

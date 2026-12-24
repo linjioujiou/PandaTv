@@ -8,7 +8,7 @@ import { extra } from '../copy.extra'
 import type { StateAction } from '../shared/api'
 import { playbackPreferences } from './playback-preferences'
 import { useBackHandler } from './router'
-import { isMobilePlatform } from './device'
+import { isMobilePlatform, isWebPlatform } from './device'
 
 const emptyUser: UserState = { favorites: [], history: [], searches: [], settings: { ...DEFAULT_SETTINGS } }
 const UserContext = createContext<{
@@ -115,7 +115,7 @@ function mobileErrorText(error: unknown) {
 }
 
 export function errorText(error: unknown) {
-  if (isMobilePlatform(window.panda?.app.platform)) return mobileErrorText(error)
+  if (isMobilePlatform(window.panda?.app.platform) || isWebPlatform(window.panda?.app.platform)) return mobileErrorText(error)
   if (!navigator.onLine || (error instanceof Error && /offline|network.*unavailable/i.test(error.message))) return t.state.offline
   if (error instanceof Error && error.message && !/https?:|\bat\s|stack|IPC|invoke|Error:|ENOTFOUND|ECONN|fetch failed/i.test(error.message)) return error.message
   return t.state.error

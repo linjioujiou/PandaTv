@@ -7,7 +7,7 @@ import type { DrpyGroupSummary, DrpyRoutesSnapshot } from '../shared/drpy-routes
 import { MAX_ROUTE_BYTES, MAX_ROUTE_NAME } from '../shared/custom-route-constants'
 import { inspectDrpyScript } from '../shared/drpy-script'
 import { ErrorState, Icon, Spinner, Tabs } from './components'
-import { isMobilePlatform } from './device'
+import { isCompactLayout } from './device'
 import { useBackHandler } from './router'
 import { errorText, useRemote } from './state'
 import type { CloudDriveState } from '../shared/cloud-drives'
@@ -163,7 +163,7 @@ export const RouteSettings = memo(function RouteSettings() {
             {view.kind !== 'list' && <button type="button" className="icon-btn icon-btn--sm" aria-label={t.action.back} disabled={busy}
               onClick={back}><Icon name="arrow-left" /></button>}
             <Dialog.Title className="dialog__title" ref={heading} tabIndex={-1}>
-              {view.kind === 'add' && !tvBoxEnabled && isMobilePlatform(window.panda.app.platform) ? extra.drpyUploadSubmit : titles[view.kind]}
+              {view.kind === 'add' && !tvBoxEnabled && isCompactLayout(window.panda.app.platform) ? extra.drpyUploadSubmit : titles[view.kind]}
             </Dialog.Title>
             {view.kind === 'list' && <button type="button" className="btn btn--sm btn--primary" disabled={busy}
               onClick={() => navigate({ kind: 'add' })}><Icon name="plus" size="sm" />{extra.customRouteAdd}</button>}
@@ -401,7 +401,7 @@ function RouteAdd({ regular, busy, feedback, cancel, saveRoutes, saveDrpy }: {
 function DrpyUpload({ busy, feedback, cancel, save }: {
   busy: boolean; feedback: ReactNode; cancel(): void; save(name: string, input: string): void
 }) {
-  const mobile = isMobilePlatform(window.panda.app.platform)
+  const mobile = isCompactLayout(window.panda.app.platform)
   const [name, setName] = useState('')
   const [input, setInput] = useState('')
   const [fileName, setFileName] = useState('')
