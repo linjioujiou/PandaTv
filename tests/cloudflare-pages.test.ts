@@ -9,6 +9,7 @@ import {
   validatePublicUrl,
   verifyProxyToken,
 } from '../functions/_lib/security'
+import { MobileDoubanService } from '../src/mobile/douban'
 import { createMobileUpdater } from '../src/mobile/updates'
 import { isWebPlatform, resolveFormFactor } from '../src/renderer/device'
 
@@ -315,5 +316,58 @@ describe('Web platform device layout and updater', () => {
       canOpenReleases: true,
       canDownload: false,
     })
+  })
+
+  it('upgrades thumbnail /m/ hero TV backdrops to high-res landscape /l/ photos', async () => {
+    const storage = new Map<string, string>()
+    const tvItems = Array.from({ length: 4 }, (_, i) => ({
+      id: String(1000 + i),
+      title: `剧集${i}`,
+      type: 'tv',
+      genres: ['剧情'],
+      pic: { large: `https://img3.doubanio.com/view/photo/m_ratio_poster/public/p${i}.jpg` },
+      photos: [`https://img9.doubanio.com/view/photo/m/public/p${i}.jpg`],
+    }))
+    const movieItems = Array.from({ length: 3 }, (_, i) => ({
+      id: String(2000 + i),
+      title: `电影${i}`,
+      type: 'movie',
+      genres: ['剧情'],
+      pic: { large: `https://img3.doubanio.com/view/photo/m_ratio_poster/public/m${i}.jpg` },
+    }))
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      let payload: unknown = { items: [] }
+      if (url.includes('/tv/recommend')) payload = { total: 4, count: 18, items: tvItems }
+      else if (url.includes('/movie_latest/')) payload = { total: 3, count: 20, subject_collection_items: movieItems }
+      else if (url.includes('/tv/1000/photos')) {
+        payload = { photos: [{ image: { large: { width: 1600, height: 1015, url: 'https://img9.doubanio.com/view/photo/l/public/p0.jpg' } } }] }
+      } else if (url.includes('/movie/2000/photos')) {
+        payload = { photos: [{ image: { large: { width: 1920, height: 1080, url: 'https://img9.doubanio.com/view/photo/l/public/m0.jpg' } } }] }
+      } else if (url.includes('/subject_collection/')) {
+        payload = { subject_collection_items: [tvItems[0]] }
+      } else if (url.includes('/recommend')) {
+        payload = { total: 1, count: 18, items: [tvItems[0]] }
+      }
+      const text = JSON.stringify(payload)
+      return new Response(text, { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    const win = {
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => { storage.set(k, v) },
+      },
+      location: { origin: 'https://panda.pages.dev', search: '' },
+    }
+    vi.stubGlobal('window', win)
+
+    try {
+      const douban = new MobileDoubanService()
+      const feed = await douban.home()
+      const firstHero = feed.hero.find(item => item.id === 'db-1000')
+      expect(firstHero?.backdrop).toBe('https://img9.doubanio.com/view/photo/l/public/p0.jpg')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

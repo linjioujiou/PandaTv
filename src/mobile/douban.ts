@@ -49,6 +49,8 @@ const DOUBAN_HEADERS: Record<string, string> = {
     'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
 }
 
+const isSmallDoubanPhoto = (url: string | null | undefined) => Boolean(url && /\/view\/photo\/[sm](?:_ratio_poster)?\//.test(url))
+
 const endpoint = (path: string, params: Record<string, string | number> = {}) =>
   `${BASE}/${path}${Object.keys(params).length ? `?${new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]))}` : ''}`
 
@@ -234,19 +236,22 @@ export class MobileDoubanService {
     return this.keep(values.flatMap(value => normalize(value) ?? []))
   }
 
-  private async enrichHeroBackdrops(items: MediaItem[]): Promise<MediaItem[]> {
-    return Promise.all(
+  private async enrichHeroBackdrops(items: MediaItem[], limit = 2, defaultKind: DoubanKind = 'movie'): Promise<MediaItem[]> {
+    let changed = false
+    const enriched = await Promise.all(
       items.map(async (item, index) => {
-        if (index >= 2 || item.backdrop) return item
+        if (index >= limit || (item.backdrop && !isSmallDoubanPhoto(item.backdrop))) return item
         try {
           const rawId = subjectId(item.id)
+          const kind = this.store.get(item.id)?.kind ?? defaultKind
           const photos = await this.fetchJson(
-            endpoint(`movie/${rawId}/photos`, { count: 8 }),
+            endpoint(`${kind}/${rawId}/photos`, { count: 8 }),
             DETAIL_TTL,
             value => { requiredArray(value, 'photos'); return value },
           )
           const backdrop = landscapePhoto(photos)
           if (!backdrop) return item
+          changed = true
           const updated = { ...item, backdrop }
           const existing = this.store.get(item.id)
           if (existing) {
@@ -259,6 +264,8 @@ export class MobileDoubanService {
         }
       }),
     )
+    if (changed) this.scheduleStoreSave()
+    return enriched
   }
 
   private feed(lists: HomeLists, heroMovies: MediaItem[] = lists.movies): HomeFeed {
@@ -287,7 +294,9 @@ export class MobileDoubanService {
     await this.ready
     const known = this.homeLists
     if (known) {
-      if (Date.now() - known.at >= LIST_TTL) this.readHome(known.lists)
+      const staleHero = [...known.lists.tv.slice(0, 3), ...known.lists.movies.slice(0, 2)]
+        .some(item => !item.backdrop || isSmallDoubanPhoto(item.backdrop))
+      if (Date.now() - known.at >= LIST_TTL || staleHero) this.readHome(known.lists)
       return this.feed(known.lists)
     }
     const read = this.readHome()
@@ -301,8 +310,8 @@ export class MobileDoubanService {
     const top = (collection: string) => this.chartItems(collection).then(items => items.slice(0, 5))
 
     const reads: Record<HomePart, Promise<MediaItem[]>> = {
-      tv: hot('tv'),
-      movies: this.chartItems('movie_latest', 20).then(items => this.enrichHeroBackdrops(items.slice(0, 14))),
+      tv: hot('tv').then(items => this.enrichHeroBackdrops(items, 3, 'tv')),
+      movies: this.chartItems('movie_latest', 20).then(items => this.enrichHeroBackdrops(items.slice(0, 14), 2, 'movie')),
       tvRank: top('tv_hot'),
       movieRank: top('movie_real_time_hotest'),
       animeRank: top('tv_animation'),
