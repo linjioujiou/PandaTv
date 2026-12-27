@@ -28,6 +28,18 @@ const PAGES_HEADERS = `/*
 
 /resources/*
   Cache-Control: public, max-age=3600
+
+/favicon.svg
+  Cache-Control: public, max-age=0, must-revalidate
+
+/favicon.png
+  Cache-Control: public, max-age=0, must-revalidate
+
+/favicon.ico
+  Cache-Control: public, max-age=0, must-revalidate
+
+/apple-touch-icon.png
+  Cache-Control: public, max-age=0, must-revalidate
 `
 
 function copyPagesAssets(): Plugin {
@@ -58,6 +70,7 @@ function copyPagesAssets(): Plugin {
       }
       copyFileSync(resolve(rootDir, 'src/renderer/brand/logo-mark.svg'), resolve(outDir, 'favicon.svg'))
       copyFileSync(resolve(rootDir, 'resources/app-icon.png'), resolve(outDir, 'favicon.png'))
+      copyFileSync(resolve(rootDir, 'resources/favicon.ico'), resolve(outDir, 'favicon.ico'))
       copyFileSync(resolve(rootDir, 'resources/app-icon.png'), resolve(outDir, 'apple-touch-icon.png'))
       writeFileSync(resolve(outDir, '_headers'), PAGES_HEADERS)
     },
