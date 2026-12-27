@@ -9,6 +9,7 @@ import { librarySlice, mergeRecord, readLibrary, restoreRecord, type CatalogReco
 import { searchPages, searchResponse, uniqueTitles, type SearchRows } from '../main/data/search'
 import { hotQueries, loadHotSearches } from '../main/data/hot-search'
 import {
+  imageUrl,
   landscapePhoto,
   list,
   normalize,
@@ -165,7 +166,7 @@ export class MobileDoubanService {
           const res = await proxyFetch(url, {
             method: 'GET',
             headers: DOUBAN_HEADERS,
-            timeoutMs: 9500,
+            timeoutMs: 12_000,
             signal,
           })
           if (res.status === 404) throw new DataError('NOT_FOUND', 'Subject not found', false)
@@ -625,8 +626,8 @@ export class MobileDoubanService {
     if (!this.titleIndexFlight) {
       this.titleIndexFlight = (async () => {
         const [dictRes, titlesRes] = await Promise.all([
-          fetch('./resources/search-initials.json'),
-          fetch('./resources/search-titles.tsv'),
+          fetch('/resources/search-initials.json'),
+          fetch('/resources/search-titles.tsv'),
         ])
         if (!dictRes.ok || !titlesRes.ok) throw new Error('Title search resources unavailable')
         const [dict, titles] = await Promise.all([dictRes.json() as Promise<InitialsDictionary>, titlesRes.text()])
@@ -639,29 +640,121 @@ export class MobileDoubanService {
     return this.titleIndexFlight
   }
 
+  private async suggestFallbackRows(q: string, count: number): Promise<Normalized[]> {
+    const hints = await this.fetchJson(
+      `https://movie.douban.com/j/subject_suggest?q=${encodeURIComponent(q)}`,
+      SEARCH_TTL,
+      value => requiredArray(value),
+    )
+    const ids = suggestedSubjectIds(hints).slice(0, Math.min(count, 10))
+    if (!ids.length) return []
+    const rawById = new Map<string, Record<string, unknown>>()
+    for (const entry of hints) {
+      const item = row(entry)
+      const id = text(item.id)
+      if (id && !rawById.has(id)) rawById.set(id, item)
+    }
+    const settled = await Promise.allSettled(ids.map(id => this.readSubject(id)))
+    const values: Normalized[] = []
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i]!
+      const res = settled[i]!
+      if (res.status === 'fulfilled') {
+        values.push(res.value.record)
+        continue
+      }
+      const hint = rawById.get(id)
+      const title = text(hint?.title)
+      if (!title) continue
+      const yearRaw = text(hint?.year)
+      const year = yearRaw && /^\d{4}$/.test(yearRaw) ? Number(yearRaw) : undefined
+      const ep = positive(hint?.episode)
+      const kind: DoubanKind = ep ? 'tv' : 'movie'
+      const subTitle = text(hint?.sub_title)
+      values.push({
+        kind,
+        ...(ep ? { totalEpisodes: ep } : {}),
+        item: {
+          id: `db-${id}`,
+          title,
+          type: kind,
+          genres: [],
+          poster: imageUrl(hint?.img),
+          backdrop: null,
+          ...(year ? { year } : {}),
+          ...(subTitle && subTitle !== title ? { originalTitle: subTitle } : {}),
+          ...(ep ? { totalEpisodes: ep } : {}),
+        },
+      })
+    }
+    return values
+  }
+
   private async searchRows(q: string, count: number, paginate: boolean): Promise<SearchRows> {
-    const read = (start: number) => this.fetchJson(endpoint('search/movie', { q, start, count }), SEARCH_TTL, value => {
+    const read = (term: string, start: number) => this.fetchJson(endpoint('search/movie', { q: term, start, count }), SEARCH_TTL, value => {
       requiredArray(value, 'items')
       if (text(row(value).banned)) throw new DataError('UPSTREAM', 'Search query was rejected')
       return row(value)
     })
+    let primaryError: unknown
     try {
-      const first = await read(0)
-      return searchPages(first, count, paginate ? read : undefined)
-    } catch (primaryError) {
-      if (primaryError instanceof DataError && primaryError.message === 'Search query was rejected') throw primaryError
-      const hints = await this.fetchJson(
-        `https://movie.douban.com/j/subject_suggest?q=${encodeURIComponent(q)}`,
-        SEARCH_TTL,
-        value => requiredArray(value),
+      const first = await read(q, 0)
+      const rows = await searchPages(
+        first,
+        count,
+        paginate ? (start => (start <= count ? read(q, start) : Promise.resolve({ items: [] }))) : undefined,
       )
-      const ids = suggestedSubjectIds(hints).slice(0, count)
-      const settled = await Promise.allSettled(ids.map(id => this.readSubject(id)))
-      const values = settled.flatMap(r => r.status === 'fulfilled' ? [r.value.record] : [])
-      const failed = settled.find(r => r.status === 'rejected')
-      if (!values.length && failed) throw failed.reason
-      return { values, warning: failed?.reason ?? primaryError }
+      if (rows.values.length > 0) return rows
+    } catch (error) {
+      primaryError = error
     }
+    try {
+      const fallbackValues = await this.suggestFallbackRows(q, count)
+      if (fallbackValues.length > 0) {
+        return { values: fallbackValues }
+      }
+    } catch (fallbackError) {
+      primaryError ??= fallbackError
+    }
+    const simplified = q.replace(/[·•・:：\-—_()（）\[\]【】\s]+/g, ' ').trim()
+    if (simplified && simplified !== q) {
+      try {
+        const alt = await read(simplified, 0)
+        const rows = await searchPages(alt, count)
+        if (rows.values.length > 0) return rows
+      } catch {
+        /* Keep primary error if alternate spelling also fails. */
+      }
+    }
+    if (primaryError) throw primaryError
+    return { values: [] }
+  }
+
+  private normalizeMatchText(value: string): string {
+    return value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+  }
+
+  private cachedMatches(q: string, index?: TitleSearchIndex): Normalized[] {
+    const needle = this.normalizeMatchText(q)
+    if (!needle) return []
+    const matches: Array<{ record: Normalized; rank: number }> = []
+    for (const rec of this.store.values()) {
+      const titles = [rec.item.title, rec.item.originalTitle, ...(rec.aliases ?? [])].filter((v): v is string => Boolean(v))
+      let rank = Infinity
+      for (const title of titles) {
+        const norm = this.normalizeMatchText(title)
+        if (!norm) continue
+        if (norm === needle) rank = Math.min(rank, -3)
+        else if (norm.startsWith(needle)) rank = Math.min(rank, -2)
+        else if (norm.includes(needle)) rank = Math.min(rank, -1)
+      }
+      if (index) {
+        const s = index.scoreTitles(titles, q)
+        if (Number.isFinite(s)) rank = Math.min(rank, s)
+      }
+      if (Number.isFinite(rank)) matches.push({ record: rec, rank })
+    }
+    return matches.sort((a, b) => a.rank - b.rank).map(m => m.record)
   }
 
   async search(query: string): Promise<MediaItem[]> {
@@ -671,22 +764,66 @@ export class MobileDoubanService {
   async searchResults(query: string, suggestions = false): Promise<SearchResults> {
     const q = query.trim().slice(0, SEARCH_QUERY_MAX)
     if (!q) return { items: [] }
+    await this.ready
     const index = initialQuery(q) ? await this.loadTitleIndex().catch(() => undefined) : undefined
-    const terms = [q, ...(index?.terms(q, suggestions ? 3 : 5) ?? [])]
-    const count = suggestions ? 8 : 50
-    const settled = await Promise.allSettled(terms.map(term => this.searchRows(term, count, !suggestions)))
-    const values: Normalized[] = []
+    const cached = this.cachedMatches(q, index)
+    const extraTerms = index?.terms(q, suggestions ? 2 : 3) ?? []
+    const primaryCount = suggestions ? 8 : 50
+    const extraCount = suggestions ? 6 : 20
+    const primaryTask = this.searchRows(q, primaryCount, !suggestions)
+    const extraTasks = extraTerms.map(term => this.searchRows(term, extraCount, false))
+    const [primaryResult, ...extraResults] = await Promise.allSettled([primaryTask, ...extraTasks])
+
     let problem: unknown
-    for (const result of settled) {
-      if (result.status === 'rejected') { problem ??= result.reason; continue }
-      problem ??= result.value.warning
-      values.push(...result.value.values)
+    let primaryValues: Normalized[] = []
+    if (primaryResult.status === 'fulfilled') {
+      primaryValues = primaryResult.value.values
+      problem ??= primaryResult.value.warning
+    } else {
+      problem ??= primaryResult.reason
     }
-    const ordered = index ? values.map(value => ({ value, score: index.scoreTitles([value.item.title, value.item.originalTitle, ...(value.aliases ?? [])], q) }))
-      .filter(entry => terms.length === 1 || Number.isFinite(entry.score))
-      .sort((a, b) => a.score - b.score).map(entry => entry.value) : values
-    const items = this.keep(uniqueTitles(ordered).slice(0, suggestions ? 8 : 200)).map(it => this.present(it))
-    return searchResponse(items, problem)
+
+    const extraValues: Normalized[] = []
+    for (const result of extraResults) {
+      if (result.status === 'rejected') {
+        if (!primaryValues.length && !cached.length) problem ??= result.reason
+        continue
+      }
+      extraValues.push(...result.value.values)
+    }
+
+    const filteredExtra = index
+      ? extraValues
+          .map(value => ({ value, score: index.scoreTitles([value.item.title, value.item.originalTitle, ...(value.aliases ?? [])], q) }))
+          .filter(entry => Number.isFinite(entry.score))
+          .sort((a, b) => a.score - b.score)
+          .map(entry => entry.value)
+      : extraValues
+
+    // Keep Douban's own relevance order for the user's actual query (so English titles like
+    // "Avatar" or "Harry Potter" keep 阿凡达 / 哈利·波特 at the top instead of burying them),
+    // while prioritizing exact/prefix local matches and appending pinyin-expanded hits.
+    const needle = this.normalizeMatchText(q)
+    const hasExactOrPrefix = (value: Normalized) => {
+      if (!needle) return false
+      const titles = [value.item.title, value.item.originalTitle, ...(value.aliases ?? [])]
+      return titles.some(t => {
+        if (!t) return false
+        const norm = this.normalizeMatchText(t)
+        return norm === needle || norm.startsWith(needle)
+      })
+    }
+    const strongCached = cached.filter(value => hasExactOrPrefix(value) || (index ? index.scoreTitles([value.item.title], q) <= 10 : false))
+    const merged = uniqueTitles([
+      ...strongCached,
+      ...primaryValues,
+      ...filteredExtra,
+      ...cached,
+    ])
+    const items = this.keep(merged.slice(0, suggestions ? 8 : 200)).map(it => this.present(it))
+    // Suppress non-fatal warnings when we already have strong primary or cached matches.
+    const effectiveProblem = items.length && (primaryResult.status === 'fulfilled' || strongCached.length > 0) ? undefined : problem
+    return searchResponse(items, effectiveProblem)
   }
 
   async suggest(query: string): Promise<MediaItem[]> {
@@ -697,7 +834,11 @@ export class MobileDoubanService {
     const q = query.trim()
     if (!initialQuery(q)) return []
     try {
-      return (await this.loadTitleIndex()).hints(q)
+      await this.ready
+      const index = await this.loadTitleIndex()
+      const fromCache = this.cachedMatches(q, index).map(v => v.item.title)
+      const fromIndex = index.hints(q)
+      return [...new Set([...fromCache, ...fromIndex])].slice(0, 8)
     } catch {
       return []
     }

@@ -95,8 +95,20 @@ function SearchBox({ currentQuery, routeKey, searchHome, onOpenChange, phoneRoot
   useEffect(() => { const timer = setTimeout(() => setDebounced(query), query ? 220 : 0); return () => clearTimeout(timer) }, [query])
   const results = useRemote(async (): Promise<{ suggestions?: MediaItem[]; titles?: string[]; hot?: string[] }> => {
     if (!showPanel) return {}
-    if (/^[a-z0-9ü'’\s]+$/i.test(debounced.normalize('NFKC'))) return { titles: await window.panda.data.titleHints(debounced) }
-    return debounced ? { suggestions: await window.panda.data.suggest(debounced) } : { hot: await window.panda.data.hotSearches() }
+    if (!debounced) return { hot: await window.panda.data.hotSearches() }
+    if (/^[a-z0-9ü'’\s]+$/i.test(debounced.normalize('NFKC'))) {
+      const [suggested, hinted] = await Promise.allSettled([
+        window.panda.data.suggest(debounced),
+        window.panda.data.titleHints(debounced),
+      ])
+      const suggestions = suggested.status === 'fulfilled' ? suggested.value : []
+      const titles = hinted.status === 'fulfilled' ? hinted.value : []
+      if (suggestions.length > 0) return { suggestions }
+      if (titles.length > 0) return { titles }
+      if (suggested.status === 'rejected') throw suggested.reason
+      return { suggestions: [], titles: [] }
+    }
+    return { suggestions: await window.panda.data.suggest(debounced) }
   }, [showPanel, debounced, online], false, JSON.stringify([showPanel, debounced, online]))
   useLayoutEffect(dismiss, [routeKey, dismiss])
   useBackHandler(open, dismiss)
