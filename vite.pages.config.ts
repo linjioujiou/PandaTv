@@ -56,6 +56,7 @@ function copyPagesAssets(): Plugin {
       ]) {
         copyFileSync(resolve(rootDir, 'resources', file), resolve(target, file))
       }
+      copyFileSync(resolve(rootDir, 'src/renderer/brand/logo-mark.svg'), resolve(outDir, 'favicon.svg'))
       copyFileSync(resolve(rootDir, 'resources/app-icon.png'), resolve(outDir, 'favicon.png'))
       copyFileSync(resolve(rootDir, 'resources/app-icon.png'), resolve(outDir, 'apple-touch-icon.png'))
       writeFileSync(resolve(outDir, '_headers'), PAGES_HEADERS)
